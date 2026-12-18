@@ -379,6 +379,19 @@ class _MyHomePageState extends State<MyHomePage> {
                 const SizedBox(height: 4),
                 Text(user!.email!),
               ],
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                onPressed: () {
+                  // Navigator добавляет экран профиля поверх текущего экрана.
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (BuildContext context) => const ProfilePage(),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.person),
+                label: const Text('Открыть профиль'),
+              ),
               const SizedBox(height: 32),
               const Text('Вы нажали на кнопку столько раз:'),
               Text(
@@ -393,6 +406,145 @@ class _MyHomePageState extends State<MyHomePage> {
         onPressed: _incrementCounter,
         tooltip: 'Увеличить',
         child: const Icon(Icons.add),
+      ),
+    );
+  }
+}
+
+class ProfilePage extends StatefulWidget {
+  const ProfilePage({super.key});
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  late Future<User?> _profileFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _profileFuture = _loadProfile();
+  }
+
+  Future<User?> _loadProfile() async {
+    final User? user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+
+    // Обновляем данные пользователя с сервера Firebase.
+    await user.reload();
+    return FirebaseAuth.instance.currentUser;
+  }
+
+  void _refreshProfile() {
+    setState(() {
+      _profileFuture = _loadProfile();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Профиль'),
+        // Кнопка назад автоматически вызывает Navigator.pop().
+        actions: <Widget>[
+          IconButton(
+            onPressed: _refreshProfile,
+            tooltip: 'Обновить профиль',
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: FutureBuilder<User?>(
+        future: _profileFuture,
+        builder: (BuildContext context, AsyncSnapshot<User?> snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      'Не удалось загрузить профиль: ${snapshot.error}',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: _refreshProfile,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Повторить'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          final User? user = snapshot.data;
+          if (user == null) {
+            return const Center(child: Text('Пользователь не авторизован.'));
+          }
+
+          final String providers = user.providerData
+              .map((UserInfo info) => info.providerId)
+              .join(', ');
+
+          return ListView(
+            padding: const EdgeInsets.all(24),
+            children: <Widget>[
+              Center(
+                child: CircleAvatar(
+                  radius: 48,
+                  backgroundImage: user.photoURL == null
+                      ? null
+                      : NetworkImage(user.photoURL!),
+                  child: user.photoURL == null
+                      ? const Icon(Icons.person, size: 48)
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 24),
+              Text(
+                user.displayName?.isNotEmpty == true
+                    ? user.displayName!
+                    : 'Без имени',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                user.email ?? 'Email не указан',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 32),
+              const Text(
+                'UID пользователя',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              SelectableText(user.uid),
+              const SizedBox(height: 20),
+              const Text(
+                'Способы входа',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(providers.isEmpty ? 'Не указаны' : providers),
+              const SizedBox(height: 32),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('Вернуться на главную'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
