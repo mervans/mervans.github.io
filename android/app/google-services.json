@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "524863114022",
+    "firebase_url": "https://mervans-project-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "mervans-project",
+    "storage_bucket": "mervans-project.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:524863114022:android:05a2db52f9da2d049ccfe7",
+        "android_client_info": {
+          "package_name": "com.example.flutter_application_2"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "524863114022-fvp2h6d1g3hb4aidji2mbiud877gc736.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA8gwCeIFcelqzfoGIVliFkP14IlA57Zow"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "524863114022-fvp2h6d1g3hb4aidji2mbiud877gc736.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
