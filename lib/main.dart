@@ -1,10 +1,27 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import 'firebase_options.dart';
+
+// Публичный ключ Web Push из Firebase Console → Cloud Messaging.
+const String _webVapidKey = 'BN_PeUm5bnd-4QCSEUvb7DNl-9KVUHu-7yg2LZs5HOOaHMQU_tLjPSxS88raFBXcmKXC64o1Wne2P4CHRnv9CEc';
+
+final GlobalKey<ScaffoldMessengerState> _messengerKey =
+    GlobalKey<ScaffoldMessengerState>();
+
+@pragma('vm:entry-point')
+Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  // Фоновый обработчик запускается в отдельном изоляте.
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+  debugPrint('Фоновое сообщение: ${message.messageId}');
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -14,10 +31,98 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
+  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  await _pushService.initialize();
+
   runApp(const MyApp());
 }
 
+final PushNotificationService _pushService = PushNotificationService();
 final AuthService _authService = AuthService();
+
+class PushNotificationService {
+  final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+  bool _initialized = false;
+
+  Future<void> initialize() async {
+    if (_initialized) return;
+    _initialized = true;
+
+    // В открытом приложении показываем содержимое push-сообщения.
+    FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      final RemoteNotification? notification = message.notification;
+      if (notification == null) return;
+
+      final String title = notification.title ?? 'Новое уведомление';
+      final String body = notification.body ?? '';
+      _messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          content: Text(body.isEmpty ? title : '$title\n$body'),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    });
+
+    FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+      debugPrint('Открыто уведомление: ${message.messageId}');
+    });
+
+    _messaging.onTokenRefresh.listen((String token) {
+      // В реальном приложении новый токен также отправляют на свой сервер.
+      debugPrint('FCM-токен обновлён: $token');
+    });
+
+    final RemoteMessage? initialMessage =
+        await _messaging.getInitialMessage();
+    if (initialMessage != null) {
+      debugPrint(
+        'Приложение открыто из уведомления: ${initialMessage.messageId}',
+      );
+    }
+  }
+
+  Future<String?> enableNotifications() async {
+    if (kIsWeb && !await _messaging.isSupported()) {
+      throw UnsupportedError('Этот браузер не поддерживает Firebase Messaging.');
+    }
+
+    final NotificationSettings settings = await _messaging.requestPermission(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+
+    final bool allowed =
+        settings.authorizationStatus == AuthorizationStatus.authorized ||
+            settings.authorizationStatus == AuthorizationStatus.provisional;
+    if (!allowed) return null;
+
+    await _messaging.setForegroundNotificationPresentationOptions(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+
+    // Подписка на темы доступна на мобильных платформах, но не в Web SDK.
+    if (!kIsWeb) await _messaging.subscribeToTopic('general');
+    return getRegistrationToken();
+  }
+
+  Future<String?> getRegistrationToken() {
+    if (kIsWeb) {
+      if (_webVapidKey == 'ВСТАВЬ_VAPID_КЛЮЧ') {
+        throw StateError('Добавьте VAPID-ключ в main.dart.');
+      }
+
+      return _messaging.getToken(
+        vapidKey: _webVapidKey,
+        serviceWorkerScriptPath: 'firebase-messaging-sw.js',
+      );
+    }
+
+    return _messaging.getToken();
+  }
+}
 
 class AuthService {
   final FirebaseAuth _firebaseAuth = FirebaseAuth.instance;
@@ -100,6 +205,7 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       title: 'Flutter Demo',
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: _messengerKey,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
         useMaterial3: true,
@@ -351,6 +457,17 @@ class _MyHomePageState extends State<MyHomePage> {
         title: Text(widget.title),
         actions: <Widget>[
           IconButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (BuildContext context) => const NotificationsPage(),
+                ),
+              );
+            },
+            tooltip: 'Уведомления',
+            icon: const Icon(Icons.notifications),
+          ),
+          IconButton(
             onPressed: _signOut,
             tooltip: 'Выйти из аккаунта',
             icon: const Icon(Icons.logout),
@@ -549,3 +666,113 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 }
+
+
+class NotificationsPage extends StatefulWidget {
+  const NotificationsPage({super.key});
+
+  @override
+  State<NotificationsPage> createState() => _NotificationsPageState();
+}
+
+class _NotificationsPageState extends State<NotificationsPage> {
+  bool _isLoading = false;
+  String? _token;
+  String? _statusMessage;
+
+  Future<void> _enableNotifications() async {
+    setState(() {
+      _isLoading = true;
+      _statusMessage = null;
+    });
+
+    try {
+      final String? token = await _pushService.enableNotifications();
+      if (!mounted) return;
+
+      setState(() {
+        _token = token;
+        _statusMessage = token == null
+            ? 'Разрешение не выдано или токен пока недоступен.'
+            : 'Уведомления включены, токен устройства получен.';
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _statusMessage = 'Ошибка настройки: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _copyToken() async {
+    final String? token = _token;
+    if (token == null) return;
+
+    await Clipboard.setData(ClipboardData(text: token));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Токен скопирован.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Уведомления')),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: <Widget>[
+          Text(
+            'Firebase Cloud Messaging',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Нажмите кнопку, чтобы разрешить уведомления и получить токен '
+            'устройства. На Android/iOS также выполняется подписка на general.',
+          ),
+          const SizedBox(height: 24),
+          FilledButton.icon(
+            onPressed: _isLoading ? null : _enableNotifications,
+            icon: _isLoading
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.notifications_active),
+            label: const Text('Включить уведомления'),
+          ),
+          if (_statusMessage != null) ...<Widget>[
+            const SizedBox(height: 20),
+            Text(_statusMessage!),
+          ],
+          if (_token != null) ...<Widget>[
+            const SizedBox(height: 24),
+            const Text(
+              'FCM-токен устройства',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                border: Border.all(color: Theme.of(context).dividerColor),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: SelectableText(_token!),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _copyToken,
+              icon: const Icon(Icons.copy),
+              label: const Text('Скопировать токен'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+} 
